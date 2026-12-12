@@ -20,6 +20,7 @@
 //   GET  /api/eco/crypto                          → { at, cols, rows: [[...], ...] }
 //   GET  /api/eco/logo?id=apple                   → SVG logo, flag (country/IT) or commodity icon (metal/gold)
 //   GET  /api/eco/calendar                        → { at, from, to, cols, rows: [[id, date, country, title, ...]] }
+//   GET  /api/eco/cb                              → { at, banks: { USD: { rate, hi?, on, last, meetings }, … }, dots: [latest, previous] }
 //   GET  /api/eco/inflation                       → { at, base, start, series: { IT: [...], EA: [...] } } (monthly HICP)
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
@@ -846,7 +847,215 @@ async function handleEcoEtf(context, url) {
   });
 }
 
+/* ---------- Mercati → Tassi: central banks ---------- */
+// GET /api/eco/cb → policy and overnight rates, meeting calendars of the Fed, ECB, Bank of England,
+// Swiss National Bank and Bank of Japan, and the Fed's dot plot (latest and previous Summary of
+// Economic Projections). Read from the official sites (HTML or JSON) and TradingView's economic
+// data: each part is optional, a site that does not answer or changes its page leaves it empty
+// (the app then uses the calendars it carries). Public data only; 6 hours at the edge.
+const TTL_ECO_CB = 6 * 3600;
+const CB_HTML_HEADERS = { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8', 'Accept-Language': 'en-US,en;q=0.8' };
+const CB_URLS = {
+  fedCalendar: 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm',
+  fedSep: (d) => `https://www.federalreserve.gov/monetarypolicy/fomcprojtabl${d}.htm`,
+  effr: 'https://markets.newyorkfed.org/api/rates/unsecured/effr/last/1.json',
+  ecbCalendar: 'https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html',
+  ecbDfr: 'https://data-api.ecb.europa.eu/service/data/FM/D.U2.EUR.4F.KR.DFR.LEV?lastNObservations=1&format=csvdata',
+  boeCalendar: 'https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates',
+  snbCalendar: 'https://www.snb.ch/en/services-events/digital-services/event-schedule',
+  saron: (from) => `https://data.snb.ch/api/cube/zirepo/data/json/en?dimSel=D0%28H0%29&fromDate=${from}`,
+  bojCalendar: 'https://www.boj.or.jp/en/mopo/mpmsche_minu/index.htm',
+};
+// TradingView economics: policy rates (Fed upper bound, ECB main refinancing, BoE, SNB, BoJ) and €STR, SONIA
+const CB_TV_CODES = ['USINTR', 'EUINTR', 'GBINTR', 'CHINTR', 'JPINTR', 'EUESTR', 'GBOIAR'];
+const CB_MAX_BYTES = 900 * 1024;
+const MONTH_INDEX = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const isoDay = (y, m, d) => (y >= 2000 && y < 2200 && m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null);
+const monthNum = (name) => MONTH_INDEX[String(name || '').slice(0, 3).toLowerCase()] || 0;
+const stripTags = (html) => String(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+const uniqSorted = (list) => [...new Set(list.filter(Boolean))].sort();
+
+async function cbFetch(url, { text = true } = {}) {
+  let res;
+  try {
+    res = await fetch(url, { headers: CB_HTML_HEADERS, signal: timeoutSignal(UPSTREAM_TIMEOUT_MS) });
+  } catch {
+    throw new Error('unreachable');
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!text) return res.json();
+  const body = await res.text();
+  return body.length > CB_MAX_BYTES ? body.slice(0, CB_MAX_BYTES) : body;
+}
+
+// Fed: decision days (the second day of each meeting) and the dates of the projection tables
+export function parseFedCalendar(html, fromYear = 0) {
+  const s = String(html || '');
+  const meetings = [];
+  const heads = [...s.matchAll(/(\d{4}) FOMC Meetings/g)];
+  heads.forEach((h, i) => {
+    const year = +h[1];
+    if (year < fromYear) return; // past years: not needed (and less work)
+    const seg = s.slice(h.index, i + 1 < heads.length ? heads[i + 1].index : s.length);
+    for (const m of seg.matchAll(/fomc-meeting__month[^>]*>\s*<strong>([A-Za-z/]+)<\/strong>[\s\S]*?fomc-meeting__date[^>]*>([^<]*)</g)) {
+      const when = m[2].trim();
+      if (/unscheduled|notation|conference/i.test(when)) continue;
+      const days = when.match(/\d{1,2}/g);
+      const month = monthNum(m[1].split('/').pop());
+      if (days && month) meetings.push(isoDay(year, month, +days[days.length - 1]));
+    }
+  });
+  const sep = uniqSorted([...s.matchAll(/fomcprojtabl(\d{8})\.htm/g)].map((m) => m[1]));
+  return { meetings: uniqSorted(meetings), sep };
+}
+
+// Fed: "Figure 2" of the projection tables, the dot plot → { years, dots: [[yearIndex, rate, count]] }
+export function parseSep(html) {
+  const s = String(html || '');
+  const i = s.indexOf('Figure 2.');
+  if (i < 0) return null;
+  const a = s.indexOf('<table', i);
+  const b = s.indexOf('</table>', a);
+  if (a < 0 || b < 0 || a - i > 3000) return null;
+  const table = s.slice(a, b);
+  const years = [...table.matchAll(/<th[^>]*class="colhead"[^>]*>([^<]*)<\/th>/g)].map((m) => m[1].trim()).slice(1)
+    .map((y) => (/longer/i.test(y) ? 'LR' : y));
+  if (!years.length || years.length > 8) return null;
+  const dots = [];
+  for (const row of table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
+    const rate = row[1].match(/<th[^>]*class="stub"[^>]*>\s*(-?\d+(?:\.\d+)?)\s*<\/th>/);
+    if (!rate) continue;
+    const cells = [...row[1].matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map((m) => parseInt(m[1].replace(/&nbsp;/g, ''), 10));
+    cells.forEach((n, col) => {
+      if (Number.isFinite(n) && n > 0 && col < years.length) dots.push([col, +rate[1], n]);
+    });
+  }
+  return dots.length ? { years, dots } : null;
+}
+
+// ECB: the decision day of every monetary policy meeting, the one "followed by press conference"
+// (day 1 of a two-day meeting and the "non-monetary" meetings are left out)
+export function parseEcbCalendar(html) {
+  // only the part of the page with the meetings (less work on a large page)
+  const src = String(html || '');
+  const a = src.indexOf('Governing Council of the ECB');
+  const b = src.lastIndexOf('Governing Council of the ECB');
+  const t = stripTags(a < 0 ? '' : src.slice(Math.max(0, a - 400), b + 400));
+  const out = [];
+  for (const m of t.matchAll(/(\d{2})\/(\d{2})\/(\d{4}) Governing Council of the ECB: monetary policy meeting((?:(?!\d{2}\/\d{2}\/\d{4}).){0,200})/g)) {
+    if (/\(Day 1\)/.test(m[4]) || !/\(Day 2\)|press conference/i.test(m[4])) continue;
+    out.push(isoDay(+m[3], +m[2], +m[1]));
+  }
+  return uniqSorted(out);
+}
+
+// Bank of England: the tables under "2027 confirmed dates" (or provisional)
+export function parseBoeCalendar(html) {
+  const s = String(html || '');
+  const out = [];
+  const heads = [...s.matchAll(/<h2[^>]*>\s*(\d{4}) (?:confirmed|provisional) dates\s*<\/h2>/gi)];
+  heads.forEach((h, i) => {
+    const seg = s.slice(h.index, i + 1 < heads.length ? heads[i + 1].index : h.index + 6000);
+    for (const m of seg.matchAll(/<td>\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday)(?:&nbsp;|\s)+(\d{1,2})\s+([A-Z][a-z]+)/g)) out.push(isoDay(+h[1], monthNum(m[2]), +m[1]));
+  });
+  return uniqSorted(out);
+}
+
+// Swiss National Bank: "Monetary policy assessment of 18 March 2027"
+export function parseSnbCalendar(html) {
+  return uniqSorted([...String(html || '').matchAll(/Monetary policy assessment of (\d{1,2}) ([A-Z][a-z]+) (\d{4})/g)].map((m) => isoDay(+m[3], monthNum(m[2]), +m[1])));
+}
+
+// Bank of Japan: tables "Table : 2027", first cell of each row "Jan. 21 (Thurs.), 22 (Fri.)" → the 22nd
+export function parseBojCalendar(html) {
+  const s = String(html || '');
+  const out = [];
+  for (const t of s.matchAll(/<caption[^>]*>\s*Table\s*:\s*(\d{4})\s*<\/caption>([\s\S]*?)<\/table>/g)) {
+    const year = +t[1];
+    for (const row of t[2].matchAll(/<tr>\s*<td>([\s\S]*?)<\/td>/g)) {
+      const cell = row[1].replace(/\s+/g, ' ').trim();
+      const m = cell.match(/^([A-Z][a-z]+)\.?\s*(\d{1,2})[^,]*,\s*(?:([A-Z][a-z]+)\.?\s*)?(\d{1,2})\s*\(/);
+      if (m) out.push(isoDay(year, monthNum(m[3] || m[1]), +m[4]));
+    }
+  }
+  return uniqSorted(out);
+}
+
+async function handleEcoCb(context, url) {
+  const cacheUrl = `${url.origin}/api/eco/cb`;
+  return withEdgeCache(context, cacheUrl, TTL_ECO_CB, async () => {
+    const today = new Date();
+    const from = new Date(today.getTime() - 60 * 86400e3).toISOString().slice(0, 10); // SARON is published with a lag
+    const minDay = new Date(today.getTime() - 60 * 86400e3).toISOString().slice(0, 10);
+    const keep = (list) => (Array.isArray(list) ? list.filter((d) => d >= minDay) : []);
+    const parts = await Promise.allSettled([
+      cbFetch(CB_URLS.effr, { text: false }),
+      tvScan('economics2', { columns: ['name', 'close', 'change_abs', 'time'], filter: [{ left: 'name', operation: 'in_range', right: CB_TV_CODES }], range: [0, 20] }),
+      cbFetch(CB_URLS.ecbDfr),
+      cbFetch(CB_URLS.saron(from), { text: false }),
+      cbFetch(CB_URLS.fedCalendar),
+      cbFetch(CB_URLS.ecbCalendar),
+      cbFetch(CB_URLS.boeCalendar),
+      cbFetch(CB_URLS.snbCalendar),
+      cbFetch(CB_URLS.bojCalendar),
+    ]);
+    const ok = (k) => (parts[k].status === 'fulfilled' ? parts[k].value : null);
+    let failures = parts.filter((x) => x.status !== 'fulfilled').length;
+    // TradingView economics: value, change at the last release, date of the release
+    const tv = {};
+    for (const row of ok(1) || []) {
+      const [name, close, chg, time] = row.d || [];
+      if (typeof name === 'string' && finite(close)) tv[name] = { value: r4(close), change: finite(chg) ? r4(chg) : null, date: tvTime(time) ? new Date(tvTime(time) * 1000).toISOString().slice(0, 10) : null };
+    }
+    const last = (code) => (tv[code] ? [tv[code].date, tv[code].change] : null);
+    // Fed: target range and effective rate from the New York Fed
+    const effr = ok(0) && Array.isArray(ok(0).refRates) ? ok(0).refRates[0] : null;
+    const usd = {};
+    if (effr && finite(effr.targetRateFrom) && finite(effr.targetRateTo)) Object.assign(usd, { rate: r4(effr.targetRateFrom), hi: r4(effr.targetRateTo), on: finite(effr.percentRate) ? r4(effr.percentRate) : null, onDate: str(effr.effectiveDate, 10) });
+    else if (tv.USINTR) Object.assign(usd, { rate: r4(tv.USINTR.value - 0.25), hi: tv.USINTR.value, on: null });
+    usd.last = last('USINTR');
+    // ECB deposit facility rate (main refinancing rate − 0,15 when the ECB's site does not answer)
+    const eur = { on: tv.EUESTR ? tv.EUESTR.value : null, last: last('EUINTR') };
+    const dfrCsv = ok(2);
+    if (typeof dfrCsv === 'string') {
+      const lines = dfrCsv.trim().split(/\r?\n/);
+      const head = lines[0].split(',');
+      const vi = head.indexOf('OBS_VALUE');
+      const val = vi >= 0 && lines.length > 1 ? parseFloat(lines[lines.length - 1].split(',')[vi]) : NaN;
+      if (Number.isFinite(val)) eur.rate = r4(val);
+    }
+    if (!finite(eur.rate) && tv.EUINTR) eur.rate = r4(tv.EUINTR.value - 0.15);
+    const gbp = { rate: tv.GBINTR ? tv.GBINTR.value : null, on: tv.GBOIAR ? tv.GBOIAR.value : null, last: last('GBINTR') };
+    const saronSeries = ok(3) && Array.isArray(ok(3).timeseries) && ok(3).timeseries[0] ? ok(3).timeseries[0].values : null;
+    const saron = Array.isArray(saronSeries) && saronSeries.length ? saronSeries[saronSeries.length - 1].value : null;
+    const chf = { rate: tv.CHINTR ? tv.CHINTR.value : null, on: finite(saron) ? r4(saron) : null, last: last('CHINTR') };
+    const jpy = { rate: tv.JPINTR ? tv.JPINTR.value : null, on: null, last: last('JPINTR') };
+    // Calendars
+    const fedCal = ok(4) ? parseFedCalendar(ok(4), today.getUTCFullYear() - 1) : { meetings: [], sep: [] };
+    usd.meetings = keep(fedCal.meetings);
+    eur.meetings = keep(ok(5) ? parseEcbCalendar(ok(5)) : []);
+    gbp.meetings = keep(ok(6) ? parseBoeCalendar(ok(6)) : []);
+    chf.meetings = keep(ok(7) ? parseSnbCalendar(ok(7)) : []);
+    jpy.meetings = keep(ok(8) ? parseBojCalendar(ok(8)) : []);
+    // Dot plot: the two most recent projection tables
+    const dots = [];
+    const seps = fedCal.sep.slice(-2).reverse();
+    const sepPages = await Promise.allSettled(seps.map((d) => cbFetch(CB_URLS.fedSep(d))));
+    sepPages.forEach((r, i) => {
+      const plot = r.status === 'fulfilled' ? parseSep(r.value) : null;
+      if (plot) dots.push({ date: `${seps[i].slice(0, 4)}-${seps[i].slice(4, 6)}-${seps[i].slice(6, 8)}`, ...plot });
+      else failures++;
+    });
+    const banks = { USD: usd, EUR: eur, GBP: gbp, CHF: chf, JPY: jpy };
+    for (const b of Object.values(banks)) if (!finite(b.rate)) b.rate = null;
+    if (!Object.values(banks).some((b) => finite(b.rate))) throw new HttpError(502, 'I dati delle banche centrali non sono disponibili in questo momento: riprova più tardi.');
+    // Something missing: answer, but do not keep it at the edge (the next visitor tries again)
+    return { data: { at: Date.now(), banks, dots }, cacheable: failures === 0 };
+  });
+}
+
 const ECO_ROUTES = {
+  cb: handleEcoCb,
   etf: handleEcoEtf,
   inflation: handleEcoInflation,
   calendar: handleEcoCalendar,

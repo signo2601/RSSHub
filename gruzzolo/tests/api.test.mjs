@@ -741,3 +741,97 @@ test('eco etf: unknown ISIN, product without holdings, bad input, upstream error
     globalThis.fetch = realFetch;
   }
 });
+
+/* ---------- Central banks (Mercati → Tassi) ---------- */
+const FED_CAL_HTML = `<div class="panel-heading"><h4><a id="1">2027 FOMC Meetings</a></h4></div>
+  <div class="fomc-meeting__month col-xs-5"><strong>January</strong></div><div class="fomc-meeting__date col-xs-4">26-27</div>
+  <div class="fomc-meeting__month col-xs-5"><strong>March</strong></div><div class="fomc-meeting__date col-xs-4">10 (unscheduled)</div>
+  <div class="fomc-meeting__month col-xs-5"><strong>Apr/May</strong></div><div class="fomc-meeting__date col-xs-4">30-1*</div>
+  <div class="panel-heading"><h4><a id="2">2026 FOMC Meetings</a></h4></div>
+  <div class="fomc-meeting--shaded fomc-meeting__month"><strong>December</strong></div><div class="fomc-meeting__date">8-9*</div>
+  <a href="/monetarypolicy/fomcprojtabl20260916.htm">x</a> <a href="/monetarypolicy/fomcprojtabl20261209.htm">y</a> <a href="fomcprojtabl20261209.htm">y</a>`;
+const SEP_HTML = (n) => `<h4>Figure 2. FOMC participants' assessments of appropriate monetary policy</h4><table class="pubtables"><thead><tr>
+  <th class="colhead" id="a">Midpoint (Percent)</th><th class="colhead" id="b">2026</th><th class="colhead" id="c">2027</th><th class="colhead" id="d">Longer run</th></tr></thead><tbody>
+  <tr><th class="stub" headers="a" id="r1">4.375</th><td class="emptydata">&nbsp;</td><td class="data">${n}</td><td class="emptydata">&nbsp;</td></tr>
+  <tr><th class="stub" headers="a" id="r2">4.125</th><td class="data">19</td><td class="data">${19 - n}</td><td class="emptydata">&nbsp;</td></tr>
+  <tr><th class="stub" headers="a" id="r3">3.000</th><td class="emptydata">&nbsp;</td><td class="emptydata">&nbsp;</td><td class="data">19</td></tr>
+  </tbody></table><h4>Figure 3.A</h4><table><tr><td>9</td></tr></table>`;
+const ECB_HTML = `<dl><dt>16/12/2026</dt><dd>Governing Council of the ECB: monetary policy meeting in Frankfurt (Day 1)</dd>
+  <dt>17/12/2026</dt><dd>Governing Council of the ECB: monetary policy meeting in Frankfurt (Day 2), followed by press conference</dd>
+  <dt>24/02/2027</dt><dd>Governing Council of the ECB: non-monetary policy meeting (virtual)</dd>
+  <dt>11/10/2028</dt><dd>Governing Council of the ECB: monetary policy meeting in Frankfurt</dd>
+  <dt>12/10/2028</dt><dd>Governing Council of the ECB: monetary policy meeting in Frankfurt (Day 2), followed by press conference</dd></dl>`;
+const BOE_HTML = `<h2>2026 confirmed dates</h2><table><tbody><tr><td>Thursday 17 December</td><td>x</td></tr></tbody></table>
+  <h2>2027 confirmed dates</h2><table><tbody><tr><td>Thursday&nbsp;4 February</td><td>x</td></tr><tr><td>Thursday 18 March&nbsp;</td><td>y</td></tr></tbody></table>`;
+const SNB_HTML = '<p>18.03.2027 09:30 Monetary policy assessment of 18 March 2027 (press release)</p><p>Monetary policy assessment of 18 March 2027 (news conference)</p><p>Monetary policy assessment of 24 June 2027</p>';
+const BOJ_HTML = `<table><caption class="non-caption">Table : 2027</caption><thead><tr><th>Date of MPM</th></tr></thead><tbody>
+  <tr>\n  <td>Jan. 21 (Thurs.), 22 (Fri.)</td>\n  <td>Jan. 22 (Fri.)</td></tr>
+  <tr>\n  <td>Apr. 30\n  (Fri.), May 1 (Sat.)</td><td>-</td></tr>
+  <tr>\n  <td>Sept. 21 (Tues.), 22 (Wed.)</td><td>-</td></tr></tbody></table>`;
+
+test('central banks: the official calendars and the dot plot are read from their pages', async () => {
+  const api = await import('../functions/api/[[path]].js');
+  assert.deepEqual(api.parseFedCalendar(FED_CAL_HTML), { meetings: ['2026-12-09', '2027-01-27', '2027-05-01'], sep: ['20260916', '20261209'] });
+  assert.deepEqual(api.parseSep(SEP_HTML(8)), { years: ['2026', '2027', 'LR'], dots: [[1, 4.375, 8], [0, 4.125, 19], [1, 4.125, 11], [2, 3, 19]] });
+  assert.equal(api.parseSep('<p>no figure</p>'), null);
+  assert.deepEqual(api.parseEcbCalendar(ECB_HTML), ['2026-12-17', '2028-10-12']);
+  assert.deepEqual(api.parseBoeCalendar(BOE_HTML), ['2026-12-17', '2027-02-04', '2027-03-18']);
+  assert.deepEqual(api.parseSnbCalendar(SNB_HTML), ['2027-03-18', '2027-06-24']);
+  assert.deepEqual(api.parseBojCalendar(BOJ_HTML), ['2027-01-22', '2027-05-01', '2027-09-22']);
+});
+
+test('eco cb: rates, calendars and dot plots in one answer; a missing site leaves its part empty', async () => {
+  const fake = (failSnb) => async (url, init) => {
+    const u = String(url);
+    const html = (body) => new Response(body, { headers: { 'Content-Type': 'text/html' } });
+    if (u.includes('newyorkfed')) return Response.json({ refRates: [{ effectiveDate: '2026-12-10', percentRate: 4.14, targetRateFrom: 4, targetRateTo: 4.25 }] });
+    if (u.includes('scanner.tradingview.com')) {
+      assert.match(String(init && init.body), /USINTR/);
+      return Response.json({ data: [
+        { s: 'ECONOMICS:USINTR', d: ['USINTR', 4.25, 0.25, 1796774400] }, { s: 'ECONOMICS:EUINTR', d: ['EUINTR', 2.65, 0, 1793232000] },
+        { s: 'ECONOMICS:GBINTR', d: ['GBINTR', 4, 0.25, 1793836800] }, { s: 'ECONOMICS:CHINTR', d: ['CHINTR', 0, 0, 1796860800] },
+        { s: 'ECONOMICS:JPINTR', d: ['JPINTR', 1.25, 0, 1793318400] }, { s: 'ECONOMICS:EUESTR', d: ['EUESTR', 2.443, 0, 1796860800] },
+        { s: 'ECONOMICS:GBOIAR', d: ['GBOIAR', 3.9487, 0.2, 1795996800] },
+      ] });
+    }
+    if (u.includes('data-api.ecb.europa.eu')) return new Response('KEY,FREQ,TIME_PERIOD,OBS_VALUE,OBS_STATUS\nFM.D,D,2026-12-11,2.5,A\n', { headers: { 'Content-Type': 'text/csv' } });
+    if (u.includes('data.snb.ch')) return failSnb ? new Response('down', { status: 503 }) : Response.json({ timeseries: [{ values: [{ date: '2026-11-12', value: -0.0378 }, { date: '2026-11-13', value: -0.0366 }] }] });
+    if (u.includes('fomccalendars')) return html(FED_CAL_HTML);
+    if (u.includes('fomcprojtabl20261209')) return html(SEP_HTML(8));
+    if (u.includes('fomcprojtabl20260916')) return html(SEP_HTML(2));
+    if (u.includes('ecb.europa.eu')) return html(ECB_HTML);
+    if (u.includes('bankofengland')) return html(BOE_HTML);
+    if (u.includes('snb.ch')) return failSnb ? new Response('down', { status: 503 }) : html(SNB_HTML);
+    if (u.includes('boj.or.jp')) return html(BOJ_HTML);
+    return new Response('not found', { status: 404 });
+  };
+  try {
+    globalThis.fetch = fake(false);
+    const r = await call('/api/eco/cb');
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('cache-control'), /max-age=21600/);
+    const b = r.json.banks;
+    assert.deepEqual([b.USD.rate, b.USD.hi, b.USD.on], [4, 4.25, 4.14]);
+    assert.deepEqual(b.USD.last, ['2026-12-09', 0.25]);
+    assert.deepEqual([b.EUR.rate, b.EUR.on], [2.5, 2.443]);
+    assert.deepEqual([b.GBP.rate, b.GBP.on], [4, 3.9487]);
+    assert.deepEqual([b.CHF.rate, b.CHF.on], [0, -0.0366]);
+    assert.equal(b.JPY.rate, 1.25);
+    assert.ok(b.EUR.meetings.includes('2028-10-12') && b.JPY.meetings.includes('2027-01-22'));
+    assert.deepEqual(r.json.dots.map((d) => d.date), ['2026-12-09', '2026-09-16']);
+    assert.deepEqual(r.json.dots[1].dots[0], [1, 4.375, 2]);
+    // the SNB down: no SARON, no SNB calendar, the rest is there and nothing stays in the cache
+    globalThis.fetch = fake(true);
+    const r2 = await call('/api/eco/cb');
+    assert.equal(r2.status, 200);
+    assert.equal(r2.json.banks.CHF.on, null);
+    assert.deepEqual(r2.json.banks.CHF.meetings, []);
+    assert.equal(r2.json.banks.CHF.rate, 0);
+    assert.equal(r2.headers.get('cache-control'), 'no-store');
+    // nothing answers
+    globalThis.fetch = async () => new Response('down', { status: 503 });
+    assert.equal((await call('/api/eco/cb')).status, 502);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

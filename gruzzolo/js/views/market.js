@@ -1,7 +1,9 @@
-// Tab "Mercati": the economy at a glance, in four pages chosen with the segmented control:
+// Tab "Mercati": the economy at a glance, in six pages chosen with the segmented control:
 //   Panoramica — indices, government and AAA corporate bonds, commodities, currencies, crypto
 //   Heatmap    — the stocks of an index by size and performance, grouped by sector
 //   Curve      — government yield curves and a table of every country and maturity
+//   Tassi      — the central banks of USD, EUR, GBP, CHF, JPY: rate, next meetings with the market's
+//                probabilities, expected path, the Fed's dot plot
 //   Macro      — world map and ranking of inflation, central bank rates, GDP, unemployment, debt
 //   Agenda     — economic calendar: latest results against expectations, releases of the coming days
 // Public data from TradingView through the app's own /api/eco/* routes (js/eco.js): the last
@@ -15,6 +17,7 @@ import { prefs, PERIODS } from './eco-common.js';
 import * as overview from './eco-overview.js';
 import * as heatmap from './eco-heatmap.js';
 import * as curves from './eco-curves.js';
+import * as rates from './eco-cb.js';
 import * as macro from './eco-macro.js';
 import * as calendar from './eco-calendar.js';
 
@@ -22,6 +25,7 @@ const PAGES = {
   overview: { label: 'Panoramica', render: overview.renderOverview, wants: overview.wants },
   heatmap: { label: 'Heatmap', render: heatmap.renderHeatmap, wants: heatmap.wants },
   curves: { label: 'Curve', render: curves.renderCurves, wants: curves.wants },
+  rates: { label: 'Tassi', render: rates.renderRates, wants: rates.wants },
   macro: { label: 'Macro', render: macro.renderMacro, wants: macro.wants },
   calendar: { label: 'Agenda', render: calendar.renderCalendar, wants: calendar.wants },
 };

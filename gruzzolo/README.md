@@ -5,10 +5,11 @@ La tua app personale per seguire gli investimenti, ispirata a getquin. Vive sul 
 ## Cosa fa
 
 - **Portafoglio**: valore totale, variazione di oggi, grafico di valore e rendimento, posizioni con i prezzi aggiornati, conti separati (es. DEGIRO, Scalable Capital).
-- **Mercati**: il monitoraggio dell'economia, in cinque pagine:
+- **Mercati**: il monitoraggio dell'economia, in sei pagine:
   - **Panoramica**: indici di Borsa del mondo, rendimenti dei titoli di Stato (con lo spread sul Bund), obbligazioni delle aziende AAA (Microsoft, Johnson & Johnson), materie prime, cambi e le principali crypto, con la variazione di oggi, della settimana, del mese, da inizio anno o dell'anno.
   - **Heatmap**: le aziende di un indice (S&P 500, FTSE MIB, DAX, Euro Stoxx 50…) come rettangoli grandi quanto il loro valore, verdi o rossi secondo la variazione; tocchi un settore per ingrandirlo.
   - **Curve**: le curve dei rendimenti dei titoli di Stato dei principali Paesi, confrontate tra loro e con ieri, un mese o un anno fa.
+  - **Tassi**: le banche centrali di dollaro, euro, sterlina, franco svizzero e yen (Fed, BCE, BoE, BNS, BoJ): il tasso attuale, la prossima riunione, le probabilità di rialzo o taglio che il mercato paga per ogni riunione (come il FedWatch del CME, con ieri e una settimana fa), il percorso atteso del tasso e il dot plot della Fed (ultimo e precedente, con le mediane e il livello dei futures).
   - **Macro**: la mappa del mondo con inflazione, tassi delle banche centrali, PIL, crescita, disoccupazione e debito/PIL, con la classifica dei Paesi (G20, G7, area euro, continenti).
   - **Agenda**: il calendario economico (inflazione, tassi, lavoro, PIL…) di Italia, Europa, USA e Asia, con i risultati appena usciti confrontati con le attese.
 - **Report** con 6 fogli: riepilogo (TWR, **rendimento reale** al netto dell'inflazione italiana, IRR, Sharpe, drawdown…), analisi visiva, composizione (con **«Dentro i tuoi ETF»**: le aziende, i Paesi e i settori che possiedi davvero), dividendi e cedole, costi e imposte (bollo, zaino fiscale), gestione del rischio (VaR, beta, frontiera di Markowitz).
@@ -20,7 +21,7 @@ Ogni indicatore ha il pulsante **i** con una spiegazione semplice.
 ## Dove sono i tuoi dati
 
 - **Solo sul tuo iPhone.** Conti, operazioni, titoli, impostazioni e prezzi manuali sono salvati nella memoria dell'app, sul telefono. Non c'è un account, non c'è un cloud, non c'è nessuna copia su un server.
-- **Cosa passa da internet**: solo il nome, il ticker o l'ISIN dei titoli (per esempio `VWCE.DE`), quando l'app chiede i prezzi pubblici al **suo** piccolo server, che li prende da Yahoo Finance, e la composizione degli ETF, che il server legge da justETF; per la scheda Mercati, solo le liste fisse di indici, valute e Paesi, che il server legge da TradingView (anche i loghi delle aziende, le bandiere e le icone delle materie prime passano dal server dell'app); l'inflazione italiana arriva da Eurostat. Importi, quantità, conti e operazioni non escono mai dal telefono.
+- **Cosa passa da internet**: solo il nome, il ticker o l'ISIN dei titoli (per esempio `VWCE.DE`), quando l'app chiede i prezzi pubblici al **suo** piccolo server, che li prende da Yahoo Finance, e la composizione degli ETF, che il server legge da justETF; per la scheda Mercati, solo le liste fisse di indici, valute, Paesi e futures sui tassi, che il server legge da TradingView (i tassi ufficiali, i calendari delle riunioni e il dot plot li legge dai siti delle banche centrali) (anche i loghi delle aziende, le bandiere e le icone delle materie prime passano dal server dell'app); l'inflazione italiana arriva da Eurostat. Importi, quantità, conti e operazioni non escono mai dal telefono.
 - **I caratteri e tutti i file dell'app** sono dentro l'app: non vengono scaricati da altri siti.
 - In **Altro → Dove sono i tuoi dati** vedi se iOS ha concesso la «memoria permanente» (i dati non vengono cancellati per fare spazio) e quanto spazio usa l'app.
 

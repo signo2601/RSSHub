@@ -19,6 +19,8 @@ export const DEFAULTS = {
   mcSel: null,
   calRegion: 'all',
   calAll: false,
+  cbBank: 'USD',
+  cbDots: 0,
 };
 
 export function prefs() {

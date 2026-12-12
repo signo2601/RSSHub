@@ -434,3 +434,51 @@ test('calendar page: latest results against expectations, then the coming days',
   const it = renderCalendar();
   assert.ok(it.includes('Inflazione annua') && !it.includes('Nuovi occupati'));
 });
+
+test('Tassi: every central bank renders, the Fed with probabilities and the dot plot', async () => {
+  const { renderRates } = await import('../js/views/eco-cb.js');
+  const { futuresTickers } = await import('../js/cbank.js');
+  const { todayISO, addDays } = await import('../js/util.js');
+  const today = todayISO();
+  const d = (n) => addDays(today, n);
+  const cbAnswer = {
+    at: Date.now(),
+    banks: {
+      USD: { rate: 4, hi: 4.25, on: 4.14, last: [d(-3), 0.25], meetings: [d(-3), d(45), d(95), d(140)] },
+      EUR: { rate: 2.5, on: 2.443, last: [d(-40), 0], meetings: [d(5), d(55), d(97), d(139)] },
+      GBP: { rate: 4, on: 3.95, last: [d(-30), 0.25], meetings: [d(5), d(55)] },
+      CHF: { rate: 0, on: -0.04, last: [d(-2), 0], meetings: [d(95), d(190)] },
+      JPY: { rate: 1.25, on: null, last: [d(-40), 0], meetings: [d(6), d(41)] },
+    },
+    dots: [
+      { date: d(-3), years: ['2026', '2027', 'LR'], dots: [[0, 4.125, 19], [1, 4.625, 10], [1, 4.375, 9], [2, 3, 19]] },
+      { date: d(-90), years: ['2026', '2027', 'LR'], dots: [[0, 4.125, 19], [1, 4.125, 19], [2, 3, 19]] },
+    ],
+  };
+  // every futures contract at 4,30 (USD) or a flat 2,7 / 4,2 / 0,1 for the others
+  const rows = {};
+  for (const t of futuresTickers(today)) {
+    const r = t.startsWith('CBOT:ZQ') ? 4.3 : t.includes('ESR') ? 2.7 : t.includes('SO3') ? 4.2 : 0.1;
+    rows[t] = [100 - r, 0, 0.01, 0.02, 0, 0, 0, 0, 0, 1796940000, 'USD', t, null, null];
+  }
+  mockApi({ '/api/eco/cb': cbAnswer, '/api/eco/quotes': { at: Date.now(), cols: [], rows }, '/api/eco/yields': YIELDS });
+  await eco.load('cb', '/eco/cb', { force: true });
+  await eco.load('cbfut', '/eco/quotes?t=x', { force: true });
+  await eco.load('yields', '/eco/yields', { force: true });
+  globalThis.fetch = realFetch;
+  S.ui.eco = null;
+  const p = prefs();
+  p.page = 'rates';
+  const html = renderRates();
+  clean(html);
+  assert.ok(html.includes('Federal Reserve') && html.includes('4,00–4,25%'));
+  assert.ok(html.includes('Attese per le prossime riunioni') && html.includes('bc-bar'));
+  assert.ok(html.includes('Dot plot della Fed') && html.includes('bc-dot'));
+  for (const k of ['EUR', 'GBP', 'CHF', 'JPY']) {
+    p.cbBank = k;
+    clean(renderRates());
+  }
+  p.cbBank = 'nope';
+  assert.ok(renderRates().includes('Federal Reserve'), 'an unknown bank falls back to the Fed');
+  clean(renderMarket());
+});

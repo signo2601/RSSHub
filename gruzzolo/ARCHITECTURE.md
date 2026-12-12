@@ -71,6 +71,8 @@ if you own a module, implement exactly these exports; if you consume one, use on
 | `js/views/eco-overview.js` | Mercati → Panoramica: indices, government bonds (+ spread), AAA corporate bonds, commodities, FX, crypto |
 | `js/views/eco-heatmap.js` | Mercati → Heatmap: index constituents (squarified treemap by sector), sector zoom, movers |
 | `js/views/eco-curves.js` | Mercati → Curve: government yield curves, comparison with a past date, country table |
+| `js/views/eco-cb.js` | Mercati → Tassi: central banks of USD, EUR, GBP, CHF, JPY: rate, next meeting, probabilities per meeting (today, yesterday, a week ago), expected path, the Fed's dot plot |
+| `js/cbank.js` | Pure maths of the Tassi page: futures tickers and IMM periods, CME FedWatch method (Fed Funds futures), least-squares path from quarterly €STR/SONIA/SARON futures (meetings extended at the usual pace beyond the published calendar), Japanese bills as an indicative fallback, probability tree, dot plot medians, published calendars as fallback |
 | `js/views/eco-macro.js` | Mercati → Macro: world choropleth of 6 indicators, regions/groups, ranking |
 | `js/eco.js` | Mercati data layer: `/api/eco/*` answers in memory + IndexedDB, freshness, back-off |
 | `js/treemap.js` | Squarified treemap layout (pure) |
@@ -286,6 +288,7 @@ Mercati routes (one POST to `https://scanner.tradingview.com/{global|coin|econom
   (percent units; pence and US cents converted; `ytm`/`maturity` for bonds). Edge cache 60 s.
 - `GET /api/eco/heatmap?index=SPX|NDX|DJI|FTSEMIB|SX5E|SXXP|DAX|CAC|IBEX|AEX|SMI|UKX|NI225|HSI|CSI300` →
   `{ at, index, cols, rows: [[symbol, name, sector, industry, mcap (USD mln), price, ccy, chg, w, m1, m3, m6, ytd, y, logo]] }`. 120 s.
+- `GET /api/eco/cb` → `{ at, banks: { USD|EUR|GBP|CHF|JPY: { rate, hi?, on, last: [date, change], meetings: [decision days] } }, dots: [{ date, years, dots: [[yearIndex, rate, count]] }] }`: Fed range and effective rate (New York Fed), ECB deposit rate (ECB data API), SARON (SNB data portal), policy rates and €STR/SONIA (TradingView economics), meeting calendars parsed from the five banks' sites, the dot plot (Figure 2) of the two latest Summary of Economic Projections. Each part optional (a failing site leaves it empty and the answer is not cached); 6 h. The futures prices come from `/api/eco/quotes` (CBOT:ZQ…, CME:ESR…, ICEEUR:SO3…, ICEEUR:SA3…).
 - `GET /api/eco/yields` → `{ at, cols, curves: { [country]: [[months, yield, chgAbs, w, m1, ytd, y, time]] } }` (23 countries,
   tenors in `YIELD_TENORS`; w/m1/ytd/y are % changes of the yield divided by the ABSOLUTE old level: `yieldBefore()` in
   eco-overview.js turns them into levels, also across zero). 120 s.
